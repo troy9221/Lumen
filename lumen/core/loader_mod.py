@@ -26,9 +26,18 @@ class LoaderMod(loader.Module):
         path = Path(dest or "data/modules") / safe
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source, encoding="utf-8")
+
+        async def status(text: str) -> None:
+            await utils.answer(message, f"<b>{text}</b>")
+
         try:
-            inst = self.allmodules.load_source(source, origin=str(path), filename=path.stem)
-            await inst.client_ready()
+            inst = await self.allmodules.load_module(
+                source,
+                origin=str(path),
+                filename=path.stem,
+                status=status,
+            )
+            await self.allmodules.call_ready(inst)
             with contextlib.suppress(Exception):
                 await inst.on_dlmod(self.client, self.db)
         except Exception as exc:
@@ -40,10 +49,18 @@ class LoaderMod(loader.Module):
             )
             return
         name = inst.strings.get("name", inst.__class__.__name__) if isinstance(inst.strings, dict) else inst.__class__.__name__
+        extra = ""
+        installed = getattr(inst, "__installed_requires__", None) or []
+        if installed:
+            extra = (
+                "\n<i>Поставлены пакеты:</i> "
+                f"<code>{utils.escape_html(', '.join(installed))}</code>"
+            )
         await utils.answer(
             message,
             f"<b>Модуль</b> <code>{utils.escape_html(str(name))}</code> <b>загружен</b>\n"
-            f"<i>Совместимость: Lumen, Hikka, Heroku</i>",
+            f"<i>Совместимость: Lumen, Hikka, Heroku</i>"
+            f"{extra}",
         )
 
     @loader.command()

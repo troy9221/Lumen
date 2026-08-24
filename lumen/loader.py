@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib.util
 import inspect
@@ -29,6 +30,24 @@ RESERVED = {
     "lookup",
     "invoke",
 }
+
+
+def _callable_flag(obj, key: str, default=None):
+    """Read decorator flags from a bound method or its underlying function."""
+    for candidate in (obj, getattr(obj, "__func__", None)):
+        if candidate is None:
+            continue
+        if hasattr(candidate, key):
+            return getattr(candidate, key)
+    return default
+
+
+def _module_ids(instance) -> set[str]:
+    ids = {instance.__class__.__name__.lower()}
+    strings = getattr(instance, "strings", None)
+    if isinstance(strings, dict) and strings.get("name"):
+        ids.add(str(strings["name"]).lower().strip())
+    return {item for item in ids if item and item != "unknown"}
 
 
 class Modules:
@@ -69,6 +88,20 @@ class Modules:
         return None
 
     def register_module(self, instance: Module, *, origin: str = "core"):
+        incoming = _module_ids(instance)
+        for existing in list(self.modules):
+            if getattr(existing, "origin", "") == "core":
+                continue
+            if incoming & _module_ids(existing):
+                for loop in self._iter_loops(existing):
+                    loop.stop()
+                unload = getattr(existing, "on_unload", None)
+                if unload and asyncio.iscoroutinefunction(unload):
+                    with contextlib.suppress(RuntimeError):
+                        asyncio.get_running_loop().create_task(existing.on_unload())
+                with contextlib.suppress(ValueError):
+                    self.modules.remove(existing)
+
         instance.allmodules = self
         instance.origin = origin
         instance.internal_init()
@@ -110,22 +143,24 @@ class Modules:
             for name, method in inspect.getmembers(instance, predicate=callable):
                 if name in RESERVED or name.startswith("_"):
                     continue
-                if isinstance(method, InfiniteLoop):
+                if isinstance(method, InfiniteLoop) or isinstance(
+                    getattr(method, "__func__", None), InfiniteLoop
+                ):
                     continue
-                if getattr(method, "is_command", False) or name.endswith("cmd"):
+                if _callable_flag(method, "is_command") or name.endswith("cmd"):
                     cmd = name[:-3] if name.endswith("cmd") else name
-                    cmd = getattr(method, "name", None) or cmd
+                    cmd = _callable_flag(method, "name") or cmd
                     self.commands[str(cmd).lower()] = method
-                    alias = getattr(method, "alias", None)
+                    alias = _callable_flag(method, "alias")
                     if alias:
                         aliases = [alias] if isinstance(alias, str) else list(alias)
                         for item in aliases:
                             self.commands[str(item).lower()] = method
-                if getattr(method, "is_watcher", False) or name == "watcher":
+                if _callable_flag(method, "is_watcher") or name == "watcher":
                     self.watchers.append(method)
-                if getattr(method, "is_inline_handler", False):
+                if _callable_flag(method, "is_inline_handler"):
                     self.inline_handlers[name.lower()] = method
-                if getattr(method, "is_callback_handler", False):
+                if _callable_flag(method, "is_callback_handler"):
                     self.callback_handlers[name.lower()] = method
             for src, dst in list(self.aliases.items()):
                 if dst in self.commands:
@@ -133,17 +168,20 @@ class Modules:
 
     async def send_ready(self):
         for instance in list(self.modules):
-            ready = getattr(instance, "client_ready", None)
-            if not ready:
-                continue
-            try:
-                spec = inspect.signature(ready)
-                if len(spec.parameters) > 1:
-                    await ready(self.client, self.db)
-                else:
-                    await ready()
-            except Exception:
-                logger.exception("client_ready failed in %s", instance.__class__.__name__)
+            await self.call_ready(instance)
+
+    async def call_ready(self, instance):
+        ready = getattr(instance, "client_ready", None)
+        if not ready:
+            return
+        try:
+            spec = inspect.signature(ready)
+            if len(spec.parameters) > 1:
+                await ready(self.client, self.db)
+            else:
+                await ready()
+        except Exception:
+            logger.exception("client_ready failed in %s", instance.__class__.__name__)
 
     async def unload(self, name: str) -> bool:
         instance = self.lookup(name, include_dragon=True)
@@ -166,10 +204,37 @@ class Modules:
         self._index()
         return True
 
-    def load_file(self, path: Path, origin: str = "file") -> Module:
+    async def load_file(self, path: Path, origin: str = "file", status=None) -> Module:
         path = Path(path)
         source = path.read_text(encoding="utf-8")
-        return self.load_source(source, origin=str(path), filename=path.stem)
+        return await self.load_module(source, origin=str(path), filename=path.stem, status=status)
+
+    async def load_module(self, source: str, origin: str, filename: str, status=None) -> Module:
+        from .pipdeps import ensure_requirements, install_packages, pip_for_import_error
+
+        installed = await ensure_requirements(source, status=status)
+        try:
+            instance = self.load_source(source, origin=origin, filename=filename)
+        except ImportError as exc:
+            extra = pip_for_import_error(exc)
+            if not extra:
+                raise ltypes.LoadError(str(exc)) from exc
+            if status:
+                await status(f"Не хватает <code>{extra}</code>, ставлю…")
+            await install_packages([extra])
+            failed = getattr(exc, "name", None)
+            if failed:
+                sys.modules.pop(str(failed), None)
+            try:
+                instance = self.load_source(source, origin=origin, filename=filename)
+            except ImportError as exc2:
+                raise ltypes.LoadError(
+                    f"Пакет {extra} поставлен, но импорт не проходит: {exc2}"
+                ) from exc2
+            installed = list(installed) + [extra]
+        if installed:
+            instance.__installed_requires__ = installed
+        return instance
 
     def load_source(self, source: str, origin: str, filename: str) -> Module:
         from .compat import ensure_shims
@@ -187,7 +252,11 @@ class Modules:
         module.__package__ = "hikka.modules"
         sys.modules[mod_name] = module
         compiled = compile(source, origin, "exec")
-        exec(compiled, module.__dict__)  # noqa: S102 — intentional module loader
+        try:
+            exec(compiled, module.__dict__)  # noqa: S102 — intentional module loader
+        except Exception:
+            sys.modules.pop(mod_name, None)
+            raise
 
         found = [
             obj

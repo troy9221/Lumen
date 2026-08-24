@@ -84,4 +84,45 @@ def ensure_shims() -> None:
         sys.modules[f"{root}.inline.types"] = lumen_inline_types
         inline_pkg.types = lumen_inline_types
 
+    _patch_telethon_forum_api()
     _INSTALLED = True
+
+
+def _patch_telethon_forum_api() -> None:
+    """Forum methods moved channels → messages; ToggleForum gained `tabs`."""
+    from telethon.tl.functions import channels as ch_fn
+    from telethon.tl.functions import messages as msg_fn
+
+    def _with_peer_alias(orig):
+        class Compat(orig):
+            def __init__(self, *args, **kwargs):
+                if "channel" in kwargs and "peer" not in kwargs:
+                    kwargs["peer"] = kwargs.pop("channel")
+                super().__init__(*args, **kwargs)
+
+        Compat.__name__ = orig.__name__
+        Compat.__qualname__ = orig.__qualname__
+        return Compat
+
+    for name in ("GetForumTopicsRequest", "CreateForumTopicRequest", "EditForumTopicRequest"):
+        if not hasattr(ch_fn, name) and hasattr(msg_fn, name):
+            setattr(ch_fn, name, _with_peer_alias(getattr(msg_fn, name)))
+
+    orig_toggle = ch_fn.ToggleForumRequest
+    params = getattr(orig_toggle.__init__, "__code__", None)
+    argcount = orig_toggle.__init__.__code__.co_argcount if params else 0
+    # self + channel + enabled [+ tabs]
+    if argcount >= 4 and getattr(orig_toggle, "_lumen_tabs_compat", None) is not True:
+
+        class ToggleForumCompat(orig_toggle):
+            def __init__(self, *args, **kwargs):
+                if "tabs" not in kwargs:
+                    if len(args) == 2:
+                        args = (args[0], args[1], True)
+                    else:
+                        kwargs["tabs"] = True
+                super().__init__(*args, **kwargs)
+
+        ToggleForumCompat.__name__ = "ToggleForumRequest"
+        ToggleForumCompat._lumen_tabs_compat = True
+        ch_fn.ToggleForumRequest = ToggleForumCompat
