@@ -151,7 +151,7 @@ async def run(argv: list[str] | None = None) -> None:
 
     for file in sorted(USER_MODULES.glob("*.py")):
         try:
-            modules.load_file(file, origin=str(file))
+            await modules.load_file(file, origin=str(file))
             logger.info("Loaded user module %s", file.name)
         except Exception:
             logger.exception("Failed to load %s", file)

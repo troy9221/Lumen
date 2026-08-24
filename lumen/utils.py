@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import html
 import logging
@@ -197,8 +198,12 @@ def formatted_uptime() -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
-def run_sync(func, *args, **kwargs):
-    return func(*args, **kwargs)
+async def run_sync(func, *args, **kwargs):
+    """Run a blocking function in a thread (Hikka-compatible, awaitable)."""
+    loop = asyncio.get_running_loop()
+    if kwargs:
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+    return await loop.run_in_executor(None, func, *args)
 
 
 def get_entity_url(entity, /) -> str:

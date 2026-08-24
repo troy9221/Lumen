@@ -1,6 +1,6 @@
 [project]
 name = "lumen"
-version = "0.2.0"
+version = "0.2.1"
 description = "Modular Telegram userbot with Hikka and Heroku module compatibility"
 requires-python = ">=3.10"
 readme = "README.md"

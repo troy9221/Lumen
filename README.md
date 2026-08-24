@@ -66,6 +66,8 @@ class Example(loader.Module):
 
 Dragon/Pyrogram-модули с `@Client.on_message` подхватываются отдельно. Пакеты `hikkatl` / `herokutl` резолвятся в Telethon, `hikka` / `heroku` — в загрузчик Lumen, `hikkapyro` — в Pyrogram.
 
+При `.loadmod` / `.dlmod` и при старте Lumen читает `# requires:` в файле модуля, ставит недостающие пакеты в **тот же Python**, которым запущен юзербот (`python -m pip install …`), и проверяет, что они импортируются. Уже стоящие пакеты не трогает. Системные вещи вроде `ffmpeg` pip не ставит.
+
 Inline-формы (`self.inline.form`, кнопки, gallery) идут через aiogram-бота.
 
 ## Лицензия
