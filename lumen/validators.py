@@ -97,10 +97,20 @@ class Hidden(String):
     pass
 
 
-class Emoji(String):
-    def __init__(self, length: int = 1, **kwargs):
-        super().__init__(**kwargs)
-        self.length = length
+class TelegramID(Validator):
+    def validate(self, value):
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("Expected Telegram ID") from exc
+        text = str(number)
+        if text.startswith("-100"):
+            number = int(text[4:])
+        elif text.startswith("-"):
+            number = int(text[1:])
+        if number < 0:
+            raise ValidationError("Expected Telegram ID")
+        return number
 
 
 # Aliases used by some modules

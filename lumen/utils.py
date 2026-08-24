@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import html
 import logging
 import random
@@ -14,6 +15,9 @@ from typing import Any, Iterable, List, Optional, Union
 from urllib.parse import urlparse
 
 from telethon.tl.custom.message import Message
+from telethon.tl.functions.account import UpdateNotifySettingsRequest
+from telethon.tl.functions.channels import CreateChannelRequest
+from telethon.tl.types import InputPeerNotifySettings
 
 _START = time.time()
 
@@ -51,13 +55,31 @@ def get_args_split_by(message: Union[Message, str], separator: str) -> List[str]
     return [chunk.strip() for chunk in raw.split(separator) if chunk.strip()]
 
 
-async def answer(message: Message, response: str, **kwargs) -> Optional[Message]:
-    """Reply or edit, Hikka-style. Extra kwargs (reply_markup, asfile) are ignored if unsupported."""
+async def answer(message: Message, response: Any, **kwargs) -> Optional[Message]:
+    """Reply or edit, Hikka-style. File-like objects are sent as documents."""
     if message is None:
         return None
     kwargs.pop("reply_markup", None)
-    kwargs.pop("asfile", None)
     kwargs.pop("disable_security", None)
+    asfile = kwargs.pop("asfile", False)
+
+    if not isinstance(response, str) or asfile:
+        kwargs.pop("link_preview", None)
+        kwargs.pop("parse_mode", None)
+        caption = kwargs.pop("caption", "") or None
+        try:
+            if message.out:
+                await message.delete()
+        except Exception:
+            logger.debug("delete before file send failed", exc_info=True)
+        return await message.client.send_file(
+            message.peer_id,
+            response,
+            caption=caption,
+            reply_to=getattr(message, "reply_to_msg_id", None),
+            **kwargs,
+        )
+
     kwargs.setdefault("link_preview", False)
     parse_mode = kwargs.pop("parse_mode", "html")
     text = str(response)
@@ -71,6 +93,50 @@ async def answer(message: Message, response: str, **kwargs) -> Optional[Message]
         logger.debug("edit failed, sending new message", exc_info=True)
 
     return await message.reply(text, parse_mode=parse_mode, **kwargs)
+
+
+async def asset_channel(
+    client,
+    title: str,
+    description: str,
+    *,
+    channel: bool = False,
+    silent: bool = False,
+    archive: bool = False,
+    invite_bot: bool = False,
+    **kwargs,
+):
+    """Find or create a channel/supergroup by title (Hikka-compatible)."""
+    async for dialog in client.iter_dialogs():
+        if dialog.title == title:
+            return dialog.entity, False
+    created = await client(
+        CreateChannelRequest(title, description, megagroup=not channel)
+    )
+    peer = created.chats[0]
+    if silent:
+        with contextlib.suppress(Exception):
+            await dnd(client, peer, archive)
+    elif archive:
+        with contextlib.suppress(Exception):
+            await client.edit_folder(peer, 1)
+    return peer, True
+
+
+async def dnd(client, peer, archive: bool = False) -> bool:
+    try:
+        await client(
+            UpdateNotifySettingsRequest(
+                peer=peer,
+                settings=InputPeerNotifySettings(mute_until=2**31 - 1),
+            )
+        )
+        if archive:
+            await client.edit_folder(peer, 1)
+        return True
+    except Exception:
+        logger.debug("dnd failed", exc_info=True)
+        return False
 
 
 def get_platform_name() -> str:

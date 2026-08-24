@@ -75,6 +75,14 @@ class Modules:
         if not hasattr(instance, "config") or instance.config is None:
             instance.config = ltypes.ModuleConfig()
         instance.config_complete()
+        if isinstance(getattr(instance, "config", None), ltypes.ModuleConfig):
+            saved = instance.db.get(instance.__class__.__name__, "__config__", {}) or {}
+            instance.config._persist = None
+            if isinstance(saved, dict):
+                for key, value in saved.items():
+                    with contextlib.suppress(Exception):
+                        instance.config[key] = value
+            instance.config._persist = (instance.db, instance.__class__.__name__)
 
         for loop in self._iter_loops(instance):
             loop.module_instance = instance

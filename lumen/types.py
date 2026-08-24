@@ -69,12 +69,20 @@ class ModuleConfig(dict):
         doc = getattr(item, "doc", "") if item else ""
         return doc() if callable(doc) else (doc or "")
 
+    @property
+    def config(self):
+        return self._values
+
     def __setitem__(self, key, value):
         if key in self._values and self._values[key].validator:
             value = self._values[key].validator.validate(value)
         if key in self._values:
             self._values[key].value = value
         super().__setitem__(key, value)
+        persist = getattr(self, "_persist", None)
+        if persist:
+            db, owner = persist
+            db.set(owner, "__config__", dict(self))
 
 
 class InfiniteLoop:
