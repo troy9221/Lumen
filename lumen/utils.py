@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import html
 import logging
+import random
+import re
+import string
+import time
+from pathlib import Path
 import shlex
-from typing import Any, List, Optional, Union
+from typing import Any, Iterable, List, Optional, Union
+from urllib.parse import urlparse
 
 from telethon.tl.custom.message import Message
+
+_START = time.time()
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +77,84 @@ def get_platform_name() -> str:
     return "Lumen"
 
 
+def rand(length: int = 10) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(random.choice(alphabet) for _ in range(max(1, length)))
+
+
+def check_url(url: str) -> bool:
+    try:
+        parsed = urlparse(str(url))
+        return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    except Exception:
+        return False
+
+
+def get_base_dir() -> str:
+    return str(Path(__file__).resolve().parent.parent)
+
+
+def get_dir(mod: str) -> str:
+    return str(Path(get_base_dir()) / mod)
+
+
+def get_topic(message: Message) -> Optional[int]:
+    reply = getattr(message, "reply_to", None)
+    if reply is None:
+        return None
+    return getattr(reply, "reply_to_top_id", None) or getattr(reply, "forum_topic", None) or None
+
+
+def array_sum(array: Iterable) -> list:
+    out: list = []
+    for row in array or []:
+        if isinstance(row, (list, tuple)):
+            out.extend(row)
+        else:
+            out.append(row)
+    return out
+
+
+def chunks(items, n: int):
+    seq = list(items)
+    return [seq[i : i + n] for i in range(0, len(seq), n)]
+
+
+def uptime() -> int:
+    return int(time.time() - _START)
+
+
+def formatted_uptime() -> str:
+    seconds = uptime()
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def run_sync(func, *args, **kwargs):
+    return func(*args, **kwargs)
+
+
+def get_entity_url(entity, /) -> str:
+    username = getattr(entity, "username", None)
+    if username:
+        return f"https://t.me/{username}"
+    entity_id = getattr(entity, "id", None)
+    return f"tg://user?id={entity_id}" if entity_id else ""
+
+
+def remove_html(text: str, escape: bool = False, keep_emojis: bool = False) -> str:
+    cleaned = re.sub(r"<[^>]+>", "", str(text))
+    return html.escape(cleaned) if escape else cleaned
+
+
+def get_args_html(message: Message) -> str:
+    text = getattr(message, "text", None) or getattr(message, "raw_text", "") or ""
+    parts = str(text).split(maxsplit=1)
+    return parts[1] if len(parts) > 1 else ""
+
+
 escape_html = escape_html
 get_args_raw = get_args_raw
 get_args = get_args
+get_args_html = get_args_html

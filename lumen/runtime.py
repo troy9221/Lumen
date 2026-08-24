@@ -71,12 +71,21 @@ async def _login(client: TelegramClient) -> None:
 
 
 def _core_modules():
-    from .core import info, loader_mod, ping, settings, user_help
+    from .core import eval_mod, info, loader_mod, ping, settings, terminal, user_help
 
-    return [user_help.HelpMod, loader_mod.LoaderMod, ping.PingMod, settings.SettingsMod, info.InfoMod]
+    return [
+        user_help.HelpMod,
+        loader_mod.LoaderMod,
+        ping.PingMod,
+        settings.SettingsMod,
+        info.InfoMod,
+        eval_mod.Evaluator,
+        terminal.TerminalMod,
+    ]
 
 
 async def run(argv: list[str] | None = None) -> None:
+    global DATA, USER_MODULES, CONFIG_PATH
     load_dotenv()
 
     parser = argparse.ArgumentParser(prog="lumen", description="Lumen userbot")
@@ -92,7 +101,6 @@ async def run(argv: list[str] | None = None) -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "modules").mkdir(exist_ok=True)
 
-    global DATA, USER_MODULES, CONFIG_PATH
     DATA = data_dir
     USER_MODULES = data_dir / "modules"
     CONFIG_PATH = data_dir / "config.json"
@@ -127,15 +135,16 @@ async def run(argv: list[str] | None = None) -> None:
     me = await client.get_me()
     client.tg_id = me.id
     client._tg_id = me.id
+    client.hikka_me = me
     logger.info("Logged in as %s (%s)", me.first_name, me.id)
 
     db = Database(data_dir / "db.json")
-    inline = InlineManager(client)
-    await inline.start()
-
-    modules = Modules(client, db, inline)
+    modules = Modules(client, db, inline=None)
     modules.user_modules_dir = USER_MODULES
     client.loader = modules
+
+    inline = InlineManager(client, db, modules)
+    modules.inline = inline
 
     for cls in _core_modules():
         modules.register_module(cls(), origin="core")
@@ -150,10 +159,15 @@ async def run(argv: list[str] | None = None) -> None:
     dispatcher = Dispatcher(modules)
     dispatcher.install()
     await modules.send_ready()
+    await inline.start()
 
     prefix = modules.get_prefix()
     print(f"\nLumen {__version_str__} запущен. Префикс команд: {prefix}")
     print(f"Модули: {', '.join(m.__class__.__name__ for m in modules.modules)}")
+    if modules.dragon_modules:
+        print("Dragon: " + ", ".join(str(getattr(m, "name", m)) for m in modules.dragon_modules))
+    if inline.init_complete and inline.bot_username:
+        print(f"Inline: @{inline.bot_username}")
     print("Остановка: Ctrl+C\n")
 
     await client.run_until_disconnected()

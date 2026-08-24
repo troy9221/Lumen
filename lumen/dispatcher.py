@@ -13,23 +13,38 @@ from .loader import Modules
 logger = logging.getLogger(__name__)
 
 
+class _Security:
+    def __init__(self, owner_id: int):
+        self._owner = [owner_id] if owner_id else []
+
+    async def check(self, message=None, func=None, user_id=None, inline_cmd=None) -> bool:
+        if user_id in self._owner:
+            return True
+        return bool(message and getattr(message, "out", False))
+
+    def get_flags(self, *_args, **_kwargs):
+        return 1
+
+
 class Dispatcher:
     def __init__(self, modules: Modules):
         self.modules = modules
         self._ratelimit: dict[int, float] = {}
+        self.security = _Security(getattr(modules.client, "tg_id", 0))
 
     def install(self) -> None:
+        self.modules.client.dispatcher = self
         self.modules.client.add_event_handler(self._on_message, events.NewMessage)
         self.modules.client.add_event_handler(self._on_message, events.MessageEdited)
 
     async def _on_message(self, event: events.NewMessage.Event):
         message: Message = event.message
-        if not message or not message.raw_text:
-            await self._run_watchers(message)
+        if not message:
             return
 
+        handled = False
+        text = message.raw_text or ""
         prefix = self.modules.get_prefix()
-        text = message.raw_text
         if text.startswith(prefix) and message.out:
             body = text[len(prefix) :].strip()
             if body:
@@ -47,12 +62,17 @@ class Dispatcher:
                     except Exception:
                         logger.exception("Command .%s crashed", command)
                         try:
-                            await message.reply(f"<b>Ошибка в команде</b> <code>{command}</code>", parse_mode="html")
+                            await message.reply(
+                                f"<b>Ошибка в команде</b> <code>{command}</code>",
+                                parse_mode="html",
+                            )
                         except Exception:
                             pass
-                    return
+                    handled = True
 
-        await self._run_watchers(message)
+        if not handled:
+            await self._run_watchers(message)
+            await self._run_dragon(message)
 
     async def _run_watchers(self, message: Message):
         for watcher in list(self.modules.watchers):
@@ -63,3 +83,12 @@ class Dispatcher:
                 await watcher(message)
             except Exception:
                 logger.exception("Watcher crashed")
+
+    async def _run_dragon(self, message: Message):
+        proxy = getattr(self.modules.client, "pyro_proxy", None)
+        if not proxy:
+            return
+        try:
+            await proxy.feed(message)
+        except Exception:
+            logger.exception("Dragon/Pyro handler crashed")

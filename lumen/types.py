@@ -133,6 +133,10 @@ def watcher(*args, **kwargs):
     return _mark("is_watcher", *args, **kwargs)
 
 
+def debug_method(*args, **kwargs):
+    return _mark("is_debug_method", *args, **kwargs)
+
+
 def inline_handler(*args, **kwargs):
     return _mark("is_inline_handler", *args, **kwargs)
 
@@ -205,6 +209,7 @@ class Module:
         self.get_prefix = self.allmodules.get_prefix
         self.inline = self.allmodules.inline
         self.allclients = self.allmodules.allclients
+        self.invoke = getattr(self.allmodules, "invoke", None)
         tg_id = getattr(self._client, "tg_id", None) or getattr(self._client, "_tg_id", 0)
         self.tg_id = tg_id
         self._tg_id = tg_id
@@ -218,6 +223,9 @@ class Module:
     def pointer(self, key: str, default=None, item_type=None):
         return self._db.pointer(self.__class__.__name__, key, default, item_type)
 
+    async def invoke(self, command: str, args=None, peer=None, message=None, edit: bool = False):
+        return await self.allmodules.invoke(command, message or args)
+
     def name(self) -> str:
         return self.strings.get("name", self.__class__.__name__) if isinstance(self.strings, dict) else self.__class__.__name__
 
@@ -229,3 +237,5 @@ SelfUnload = SelfUnload
 InfiniteLoop = InfiniteLoop
 Library = Module
 LibraryConfig = ModuleConfig
+
+from .dragon import DragonModule  # noqa: E402

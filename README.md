@@ -1,6 +1,6 @@
 # Lumen
 
-Модульный Telegram-юзербот. Свой загрузчик модулей и слой совместимости с модулями **Hikka** и **Heroku**.
+Модульный Telegram-юзербот. Свой загрузчик модулей и слой совместимости с модулями **Hikka**, **Heroku** и **Dragon/Pyrogram**.
 
 Официальная Hikka больше не поддерживается. Lumen — отдельный проект: другой runtime, те же привычные команды `.loadmod` / `.dlmod` и импорты `from .. import loader, utils`.
 
@@ -22,6 +22,12 @@ python -m lumen
 
 При первом запуске бот спросит API-ключи и способ входа (QR или номер телефона). Сессия и база пишутся в `data/`.
 
+Inline-бот создаётся через @BotFather автоматически. Можно задать токен заранее:
+
+```
+LUMEN_BOT_TOKEN=123456:ABC...
+```
+
 ## Команды
 
 | Команда | Что делает |
@@ -33,14 +39,17 @@ python -m lumen
 | `.setprefix` | сменить префикс |
 | `.loadmod` / `.lm` / `.dlmod` | поставить модуль (файл, ссылка или реплай на `.py`) |
 | `.unloadmod` / `.ulm` | выгрузить модуль |
+| `.e` / `.eval` | выполнить Python (только владелец) |
+| `.terminal` | команда оболочки (только владелец) |
+| `.terminate` | остановить процесс `.terminal` |
 
-Команды принимает только **исходящие** сообщения владельца аккаунта.
+Команды принимает только **исходящие** сообщения владельца аккаунта. `.eval` и `.terminal` тоже только у владельца — это полноценный доступ к аккаунту и системе, не отдавайте сессию третьим лицам.
 
-## Модули Hikka и Heroku
+## Модули Hikka, Heroku и Dragon
 
 Положите `.py` в `data/modules/` или загрузите через `.loadmod`.
 
-Работают типичные импорты:
+Работают типичные импорты Hikka/Heroku:
 
 ```python
 from hikkatl.tl.types import Message
@@ -55,10 +64,10 @@ class Example(loader.Module):
         await utils.answer(message, "hi")
 ```
 
-То же для `herokutl` / `heroku`. Пакеты `hikkatl` и `herokutl` резолвятся в Telethon, `hikka` / `heroku` — в загрузчик Lumen.
+Dragon/Pyrogram-модули с `@Client.on_message` подхватываются отдельно. Пакеты `hikkatl` / `herokutl` резолвятся в Telethon, `hikka` / `heroku` — в загрузчик Lumen, `hikkapyro` — в Pyrogram.
 
-Не каждый сторонний модуль заведётся: нет полноценного inline-бота, Dragon/Pyro и eval/terminal в ядре нет специально.
+Inline-формы (`self.inline.form`, кнопки, gallery) идут через aiogram-бота.
 
 ## Лицензия
 
-Код Lumen можно использовать свободно. Сторонние модули Hikka/Heroku остаются под своими лицензиями.
+Код Lumen можно использовать свободно. Сторонние модули Hikka/Heroku/Dragon остаются под своими лицензиями.

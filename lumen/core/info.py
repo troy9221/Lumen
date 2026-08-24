@@ -19,13 +19,15 @@ class InfoMod(loader.Module):
                 "<b>Lumen</b> <code>{}</code>\n"
                 "Владелец: <code>{}</code> (<code>{}</code>)\n"
                 "Модулей: <code>{}</code>\n"
-                "Совместимость: <i>Hikka · Heroku · native</i>\n"
+                "Inline: <code>{}</code>\n"
+                "Совместимость: <i>Hikka · Heroku · Dragon/Pyro · native</i>\n"
                 "Префикс: <code>{}</code>"
             ).format(
                 __version_str__,
                 utils.escape_html(me.first_name or ""),
                 me.id,
-                len(self.allmodules.modules),
+                len(self.allmodules.modules) + len(getattr(self.allmodules, "dragon_modules", []) or []),
+                "@" + self.inline.bot_username if getattr(self.inline, "init_complete", False) and self.inline.bot_username else "нет",
                 self.get_prefix(),
             ),
         )

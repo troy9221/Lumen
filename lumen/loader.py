@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import inspect
 import logging
@@ -9,7 +10,6 @@ import sys
 import types as pytypes
 import uuid
 from pathlib import Path
-from typing import Optional
 
 from . import types as ltypes
 from . import validators
@@ -41,9 +41,17 @@ class Modules:
         self.commands: dict = {}
         self.watchers: list = []
         self.aliases: dict = dict(db.get("lumen.loader", "aliases", {}) or {})
+        self.inline_handlers: dict = {}
+        self.callback_handlers: dict = {}
+        self.dragon_modules: list = []
+        self.translator = None
+        self.user_modules_dir = None
 
-    def get_prefix(self) -> str:
-        return str(self.db.get("lumen.loader", "prefix", ".") or ".")
+    def get_prefix(self, what: str | None = None) -> str:
+        main = str(self.db.get("lumen.loader", "prefix", ".") or ".")
+        if what == "dragon":
+            return str(self.db.get("lumen.loader", "dragon_prefix") or main)
+        return main
 
     def lookup(self, name: str, include_dragon: bool = False):
         name_l = name.lower()
@@ -54,6 +62,10 @@ class Modules:
             }
             if name_l in names:
                 return mod
+        if include_dragon:
+            for mod in self.dragon_modules:
+                if name_l in {str(getattr(mod, "name", "")).lower(), mod.__class__.__name__.lower()}:
+                    return mod
         return None
 
     def register_module(self, instance: Module, *, origin: str = "core"):
@@ -84,6 +96,8 @@ class Modules:
     def _index(self):
         self.commands.clear()
         self.watchers.clear()
+        self.inline_handlers.clear()
+        self.callback_handlers.clear()
         for instance in self.modules:
             for name, method in inspect.getmembers(instance, predicate=callable):
                 if name in RESERVED or name.startswith("_"):
@@ -91,12 +105,20 @@ class Modules:
                 if isinstance(method, InfiniteLoop):
                     continue
                 if getattr(method, "is_command", False) or name.endswith("cmd"):
-                    cmd = name[:-3] if name.endswith("cmd") and not getattr(method, "is_command", False) else name
-                    cmd = getattr(method, "name", cmd) or cmd
-                    self.commands[cmd.lower()] = method
+                    cmd = name[:-3] if name.endswith("cmd") else name
+                    cmd = getattr(method, "name", None) or cmd
+                    self.commands[str(cmd).lower()] = method
+                    alias = getattr(method, "alias", None)
+                    if alias:
+                        aliases = [alias] if isinstance(alias, str) else list(alias)
+                        for item in aliases:
+                            self.commands[str(item).lower()] = method
                 if getattr(method, "is_watcher", False) or name == "watcher":
                     self.watchers.append(method)
-            # aliases
+                if getattr(method, "is_inline_handler", False):
+                    self.inline_handlers[name.lower()] = method
+                if getattr(method, "is_callback_handler", False):
+                    self.callback_handlers[name.lower()] = method
             for src, dst in list(self.aliases.items()):
                 if dst in self.commands:
                     self.commands[src] = self.commands[dst]
@@ -116,9 +138,13 @@ class Modules:
                 logger.exception("client_ready failed in %s", instance.__class__.__name__)
 
     async def unload(self, name: str) -> bool:
-        instance = self.lookup(name)
+        instance = self.lookup(name, include_dragon=True)
         if not instance:
             return False
+        from .dragon import DragonModule
+
+        if isinstance(instance, DragonModule):
+            return self.unload_dragon(instance)
         origin = getattr(instance, "origin", "")
         if origin == "core":
             raise ltypes.LoadError("Нельзя выгрузить встроенный модуль")
@@ -139,8 +165,12 @@ class Modules:
 
     def load_source(self, source: str, origin: str, filename: str) -> Module:
         from .compat import ensure_shims
+        from .dragon import is_dragon_source
 
         ensure_shims()
+        if is_dragon_source(source):
+            return self._load_dragon(source, origin, filename)
+
         uid = uuid.uuid4().hex[:8]
         mod_name = f"hikka.modules.lumen_{filename}_{uid}"
         spec = importlib.util.spec_from_loader(mod_name, loader=None)
@@ -164,11 +194,73 @@ class Modules:
         self.register_module(instance, origin=origin)
         return instance
 
+    def _load_dragon(self, source: str, origin: str, filename: str):
+        from .dragon import DragonModule, PyroProxy, apply_compat, import_lock
+
+        if not getattr(self.client, "pyro_proxy", None):
+            self.client.pyro_proxy = PyroProxy(self.client)
+            apply_compat(self.client)
+
+        uid = uuid.uuid4().hex[:8]
+        mod_name = f"dragon.modules.lumen_{filename}_{uid}"
+        module = pytypes.ModuleType(mod_name)
+        module.__file__ = origin
+        module.__package__ = "dragon.modules"
+        sys.modules[mod_name] = module
+        import_lock.current_client = self.client
+        try:
+            with self.client.dragon_compat.misc.modules_help.get_notifier() as notifier:
+                exec(compile(source, origin, "exec"), module.__dict__)  # noqa: S102
+        finally:
+            import_lock.current_client = None
+
+        instance = DragonModule()
+        instance.origin = origin
+        instance.name = notifier.modname if notifier.modname != "Unknown" else filename
+        instance.commands = notifier.commands
+        instance.__module_file__ = origin
+        self.register_dragon(module, instance)
+        return instance
+
+    def register_dragon(self, module, instance):
+        for existing in list(self.dragon_modules):
+            if existing.name == instance.name:
+                self.unload_dragon(existing)
+        instance.handlers = []
+        proxy = self.client.pyro_proxy
+        for _name, obj in vars(module).items():
+            for handler, group in getattr(obj, "handlers", []) or []:
+                try:
+                    stored = proxy.add_handler(handler, group)
+                    instance.handlers.append(stored)
+                except Exception:
+                    logger.exception("Can't add dragon handler %s", _name)
+        self.dragon_modules.append(instance)
+        return instance
+
+    def unload_dragon(self, instance) -> bool:
+        proxy = getattr(self.client, "pyro_proxy", None)
+        if proxy:
+            for handler, group in getattr(instance, "handlers", []) or []:
+                with contextlib.suppress(Exception):
+                    proxy.remove_handler(handler, group)
+        if instance in self.dragon_modules:
+            self.dragon_modules.remove(instance)
+            return True
+        return False
+
+    async def invoke(self, command: str, message, args=None):
+        handler = self.commands.get(command.lower())
+        if not handler:
+            raise KeyError(command)
+        return await handler(message)
+
 
 # Facade that Hikka modules import as `loader`
 tds = ltypes.tds
 command = ltypes.command
 command = command
+debug_method = ltypes.debug_method
 watcher = ltypes.watcher
 loop = ltypes.loop
 inline_handler = ltypes.inline_handler

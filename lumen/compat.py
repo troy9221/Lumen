@@ -77,18 +77,11 @@ def ensure_shims() -> None:
         modules_pkg.loader = lumen_loader
         modules_pkg.utils = lumen_utils
         inline_pkg = _pkg(f"{root}.inline")
-        inline_types = types.ModuleType(f"{root}.inline.types")
-        for name in (
-            "InlineCall",
-            "InlineQuery",
-            "InlineMessage",
-            "InlineUnit",
-            "BotInlineCall",
-            "BotInlineMessage",
-            "BotMessage",
-        ):
-            setattr(inline_types, name, type(name, (), {}))
-        sys.modules[f"{root}.inline.types"] = inline_types
-        inline_pkg.types = inline_types
+        from lumen.inline import types as lumen_inline_types
+        import lumen.inline as lumen_inline
+
+        sys.modules[f"{root}.inline"] = lumen_inline
+        sys.modules[f"{root}.inline.types"] = lumen_inline_types
+        inline_pkg.types = lumen_inline_types
 
     _INSTALLED = True
